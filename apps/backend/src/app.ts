@@ -30,6 +30,11 @@ import { errorHandlerMiddleware } from '@/shared/middleware/error-handler.middle
 import { swaggerSpec } from '@/swagger';
 import { sendSuccess } from '@/shared/utils/response.util';
 
+// Imports for routes
+import { userRoutes } from '@/modules/users/user.routes';
+import { zoneRoutes } from '@/modules/zones/zone.routes';
+import { rateCardRoutes } from '@/modules/rate-cards/rate-card.routes';
+
 export function createApp(): express.Application {
   const app = express();
 
@@ -100,6 +105,10 @@ export function createApp(): express.Application {
   // Future phases will register module routers here, e.g.:
   //   app.use(`${env.API_PREFIX}/auth`, authRouter);
   //   app.use(`${env.API_PREFIX}/orders`, ordersRouter);
+
+  app.use(`${env.API_PREFIX}/users`, userRoutes);
+  app.use(`${env.API_PREFIX}/zones`, zoneRoutes);
+  app.use(`${env.API_PREFIX}/rate-cards`, rateCardRoutes);
 
   // ── Swagger UI ────────────────────────────────────────────────────────────
   app.use(

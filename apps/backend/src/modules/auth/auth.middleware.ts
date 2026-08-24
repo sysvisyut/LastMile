@@ -40,30 +40,4 @@ export function authMiddleware(req: Request, _res: Response, next: NextFunction)
   }
 }
 
-/**
- * Role-based authorization middleware factory.
- *
- * Must be used AFTER authMiddleware.
- *
- * Usage:
- *   router.get('/admin', authMiddleware, requireRoles('ADMIN'), asyncHandler(controller));
- *   router.get('/shared', authMiddleware, requireRoles('ADMIN', 'CUSTOMER'), asyncHandler(controller));
- */
-import type { Role } from '@prisma/client';
-import { ForbiddenError } from '@/shared/errors/http-errors';
-
-export function requireRoles(...allowedRoles: Role[]) {
-  return (req: Request, _res: Response, next: NextFunction): void => {
-    if (!req.user) {
-      next(new UnauthorizedError());
-      return;
-    }
-
-    if (!allowedRoles.includes(req.user.role)) {
-      next(new ForbiddenError());
-      return;
-    }
-
-    next();
-  };
-}
+// Role middleware extracted to @/shared/middleware/require-role.middleware.ts
