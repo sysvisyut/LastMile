@@ -1,0 +1,19 @@
+version: '3.9'
+
+# Dev override — mounts source code for hot-reload; no frontend container needed (run via pnpm dev)
+services:
+  postgres:
+    ports:
+      - '5432:5432'
+
+  backend:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+      target: development
+    volumes:
+      - ./apps/backend/src:/app/src
+      - ./apps/backend/prisma:/app/prisma
+    environment:
+      NODE_ENV: development
+    command: pnpm dev

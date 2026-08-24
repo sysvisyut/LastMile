@@ -1,0 +1,45 @@
+{
+  "name": "lastmile",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Last-Mile Delivery Tracker — Production-grade logistics platform",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "dev:backend": "pnpm --filter @lastmile/backend dev",
+    "dev:frontend": "pnpm --filter @lastmile/frontend dev",
+    "build": "pnpm --filter @lastmile/backend build && pnpm --filter @lastmile/frontend build",
+    "build:backend": "pnpm --filter @lastmile/backend build",
+    "build:frontend": "pnpm --filter @lastmile/frontend build",
+    "lint": "pnpm --filter @lastmile/backend lint && pnpm --filter @lastmile/frontend lint",
+    "lint:fix": "pnpm --filter @lastmile/backend lint:fix && pnpm --filter @lastmile/frontend lint:fix",
+    "typecheck": "pnpm --filter @lastmile/backend typecheck && pnpm --filter @lastmile/frontend typecheck",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,yaml,yml}\" --ignore-path .prettierignore",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,yaml,yml}\" --ignore-path .prettierignore",
+    "prepare": "node -e \"if (process.env.CI !== 'true') { require('child_process').execSync('husky', {stdio: 'inherit'}) }\""
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.6.1",
+    "@commitlint/config-conventional": "^19.6.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^15.3.0",
+    "prettier": "^3.4.2"
+  },
+  "lint-staged": {
+    "**/*.{ts,tsx,js,mjs}": [
+      "prettier --write",
+      "eslint --fix"
+    ],
+    "**/*.{json,md,yaml,yml}": [
+      "prettier --write"
+    ]
+  },
+  "commitlint": {
+    "extends": [
+      "@commitlint/config-conventional"
+    ]
+  }
+}

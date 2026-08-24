@@ -1,0 +1,427 @@
+// Last-Mile Delivery Tracker — Prisma Schema
+//
+// Source of truth: 04_DATABASE_DESIGN.md
+//
+// Key design decisions:
+// - UUID primary keys on all entities
+// - createdAt / updatedAt on all mutable entities
+// - Soft deletes (deletedAt) where specified
+// - Indexes on every foreign key and high-cardinality filter column
+// - TrackingEvent and AuditLog are append-only (no updatedAt)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Enumerations
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  CUSTOMER
+  DELIVERY_AGENT
+}
+
+enum OrderStatus {
+  CREATED
+  ASSIGNED
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  RESCHEDULED
+}
+
+enum OrderType {
+  B2B
+  B2C
+}
+
+enum PaymentType {
+  PREPAID
+  COD
+}
+
+enum ZoneType {
+  INTRA
+  INTER
+}
+
+enum AgentAvailability {
+  AVAILABLE
+  UNAVAILABLE
+}
+
+enum AssignmentStatus {
+  PENDING_ACCEPTANCE
+  ACTIVE
+  EXPIRED
+  DECLINED
+  COMPLETED
+}
+
+enum AssignmentType {
+  MANUAL
+  AUTO
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum SurchargeBasis {
+  FLAT
+  PERCENT
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// User & Profiles
+// ─────────────────────────────────────────────────────────────────────────────
+
+model User {
+  id               String    @id @default(uuid())
+  email            String    @unique
+  phone            String    @unique
+  passwordHash     String    @map("password_hash")
+  role             Role
+  isActive         Boolean   @default(true) @map("is_active")
+  failedLoginCount Int       @default(0) @map("failed_login_count")
+  lockedUntil      DateTime? @map("locked_until")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at") // soft delete
+
+  // Profile relations (1:1 by role)
+  customerProfile CustomerProfile?
+  agentProfile    AgentProfile?
+  adminProfile    AdminProfile?
+
+  // Other relations
+  addresses             Address[]
+  ordersAsCustomer      Order[]      @relation("CustomerOrders")
+  ordersCreated         Order[]      @relation("CreatedByUser")
+  trackingEventsActed   TrackingEvent[]
+  notificationsReceived Notification[]
+  auditLogsActed        AuditLog[]
+  rateCardsCreated      RateCard[]
+
+  @@map("users")
+}
+
+model CustomerProfile {
+  id               String   @id @default(uuid())
+  userId           String   @unique @map("user_id")
+  name             String
+  defaultAddressId String?  @map("default_address_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  user           User     @relation(fields: [userId], references: [id])
+  defaultAddress Address? @relation("DefaultAddress", fields: [defaultAddressId], references: [id])
+
+  @@map("customer_profiles")
+}
+
+model AgentProfile {
+  id                      String            @id @default(uuid())
+  userId                  String            @unique @map("user_id")
+  name                    String
+  zoneId                  String            @map("zone_id")
+  availability            AgentAvailability @default(AVAILABLE)
+  isActive                Boolean           @default(true) @map("is_active")
+  currentLat              Float?            @map("current_lat")
+  currentLng              Float?            @map("current_lng")
+  locationUpdatedAt       DateTime?         @map("location_updated_at")
+  maxConcurrentAssignments Int              @default(5) @map("max_concurrent_assignments")
+  createdAt               DateTime          @default(now()) @map("created_at")
+  updatedAt               DateTime          @updatedAt @map("updated_at")
+
+  user        User            @relation(fields: [userId], references: [id])
+  zone        Zone            @relation(fields: [zoneId], references: [id])
+  assignments OrderAssignment[]
+
+  @@index([zoneId, availability, isActive]) // composite index for auto-assignment candidate search
+  @@map("agent_profiles")
+}
+
+model AdminProfile {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("admin_profiles")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Address
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Address {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  line1      String
+  line2      String?
+  city       String
+  state      String
+  postalCode String    @map("postal_code")
+  country    String    @default("IN")
+  isDefault  Boolean   @default(false) @map("is_default")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  deletedAt  DateTime? @map("deleted_at") // soft delete
+
+  user             User              @relation(fields: [userId], references: [id])
+  defaultForProfile CustomerProfile[] @relation("DefaultAddress")
+
+  @@index([userId])
+  @@map("addresses")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Zone & Area
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Zone {
+  id        String    @id @default(uuid())
+  name      String    @unique
+  isActive  Boolean   @default(true) @map("is_active")
+  deletedAt DateTime? @map("deleted_at") // soft delete
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  areas          Area[]
+  agents         AgentProfile[]
+  pickupOrders   Order[]        @relation("PickupZoneOrders")
+  dropOrders     Order[]        @relation("DropZoneOrders")
+
+  @@map("zones")
+}
+
+model Area {
+  id         String   @id @default(uuid())
+  zoneId     String   @map("zone_id")
+  postalCode String   @unique @map("postal_code") // one postal code belongs to exactly one zone
+  name       String
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  zone Zone @relation(fields: [zoneId], references: [id])
+
+  @@index([postalCode]) // required for <50ms zone detection
+  @@map("areas")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Rate Cards
+// ─────────────────────────────────────────────────────────────────────────────
+
+model RateCard {
+  id                 String         @id @default(uuid())
+  orderType          OrderType      @map("order_type")
+  zoneType           ZoneType       @map("zone_type")
+  codSurchargeBasis  SurchargeBasis @map("cod_surcharge_basis")
+  codSurchargeValue  Decimal        @map("cod_surcharge_value") @db.Decimal(10, 2)
+  isActive           Boolean        @default(true) @map("is_active")
+  effectiveFrom      DateTime       @map("effective_from")
+  effectiveTo        DateTime?      @map("effective_to") // null = open-ended / current
+  createdById        String         @map("created_by")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @updatedAt @map("updated_at")
+
+  createdBy User           @relation(fields: [createdById], references: [id])
+  rules     RateCardRule[]
+  orders    Order[]
+
+  // Composite index for <50ms rate lookup
+  @@index([orderType, zoneType, isActive, effectiveFrom, effectiveTo])
+  @@map("rate_cards")
+}
+
+model RateCardRule {
+  id           String   @id @default(uuid())
+  rateCardId   String   @map("rate_card_id")
+  minWeightKg  Decimal  @map("min_weight_kg") @db.Decimal(10, 3)
+  maxWeightKg  Decimal  @map("max_weight_kg") @db.Decimal(10, 3)
+  ratePerKg    Decimal? @map("rate_per_kg") @db.Decimal(10, 2)
+  flatRate     Decimal? @map("flat_rate") @db.Decimal(10, 2)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  rateCard RateCard @relation(fields: [rateCardId], references: [id], onDelete: Cascade)
+
+  @@index([rateCardId])
+  @@map("rate_card_rules")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Order
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Order {
+  id String @id @default(uuid())
+
+  // Parties
+  customerId  String @map("customer_id")
+  createdById String @map("created_by") // supports admin-created orders
+
+  // Address snapshots (denormalized — captured at order creation so future
+  // address edits do not mutate order history)
+  pickupAddressSnapshot Json @map("pickup_address_snapshot")
+  dropAddressSnapshot   Json @map("drop_address_snapshot")
+
+  // Zone references
+  pickupZoneId String @map("pickup_zone_id")
+  dropZoneId   String @map("drop_zone_id")
+
+  // Package dimensions (CHECK constraints enforced by service layer)
+  lengthCm  Decimal @map("length_cm") @db.Decimal(8, 2)
+  widthCm   Decimal @map("width_cm") @db.Decimal(8, 2)
+  heightCm  Decimal @map("height_cm") @db.Decimal(8, 2)
+  actualWeightKg      Decimal @map("actual_weight_kg") @db.Decimal(10, 3)
+  volumetricWeightKg  Decimal @map("volumetric_weight_kg") @db.Decimal(10, 3)
+  billableWeightKg    Decimal @map("billable_weight_kg") @db.Decimal(10, 3)
+
+  // Pricing
+  orderType    OrderType   @map("order_type")
+  paymentType  PaymentType @map("payment_type")
+  baseCharge   Decimal     @map("base_charge") @db.Decimal(10, 2)
+  codSurcharge Decimal     @default(0) @map("cod_surcharge") @db.Decimal(10, 2)
+  totalCharge  Decimal     @map("total_charge") @db.Decimal(10, 2)
+  rateCardId   String?     @map("rate_card_id") // nullable once superseded (retained for audit)
+
+  // Status
+  status             OrderStatus @default(CREATED)
+  quoteGeneratedAt   DateTime?   @map("quote_generated_at")
+  quoteExpiresAt     DateTime?   @map("quote_expires_at")
+  idempotencyKey     String?     @unique @map("idempotency_key") // prevents duplicate orders
+  failedAttemptCount Int         @default(0) @map("failed_attempt_count")
+  version            Int         @default(0) // optimistic locking
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  customer       User            @relation("CustomerOrders", fields: [customerId], references: [id])
+  createdBy      User            @relation("CreatedByUser", fields: [createdById], references: [id])
+  pickupZone     Zone            @relation("PickupZoneOrders", fields: [pickupZoneId], references: [id])
+  dropZone       Zone            @relation("DropZoneOrders", fields: [dropZoneId], references: [id])
+  rateCard       RateCard?       @relation(fields: [rateCardId], references: [id])
+  assignments    OrderAssignment[]
+  trackingEvents TrackingEvent[]
+  notifications  Notification[]
+
+  @@index([status])
+  @@index([customerId])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Order Assignment
+// ─────────────────────────────────────────────────────────────────────────────
+
+model OrderAssignment {
+  id                 String           @id @default(uuid())
+  orderId            String           @map("order_id")
+  agentId            String           @map("agent_id")
+  status             AssignmentStatus @default(PENDING_ACCEPTANCE)
+  assignmentType     AssignmentType   @map("assignment_type")
+  nominatedAt        DateTime         @default(now()) @map("nominated_at")
+  acceptanceDeadline DateTime         @map("acceptance_deadline")
+  respondedAt        DateTime?        @map("responded_at")
+  createdAt          DateTime         @default(now()) @map("created_at")
+
+  order Order        @relation(fields: [orderId], references: [id])
+  agent AgentProfile @relation(fields: [agentId], references: [id])
+
+  @@index([orderId, status]) // enforce/query single active assignment
+  @@index([agentId, status]) // agent's current load for concurrency cap
+  @@map("order_assignments")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Tracking Event (append-only — no updatedAt)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model TrackingEvent {
+  id             String      @id @default(uuid())
+  orderId        String      @map("order_id")
+  previousStatus OrderStatus @map("previous_status")
+  newStatus      OrderStatus @map("new_status")
+  actorId        String      @map("actor_id")
+  actorRole      Role        @map("actor_role")
+  remarks        String?
+  latitude       Float?
+  longitude      Float?
+  createdAt      DateTime    @default(now()) @map("created_at")
+  // No updatedAt — this table is append-only
+
+  order Order @relation(fields: [orderId], references: [id])
+  actor User  @relation(fields: [actorId], references: [id])
+
+  @@index([orderId, createdAt]) // timeline queries
+  @@map("tracking_events")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Notification
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Notification {
+  id             String              @id @default(uuid())
+  orderId        String?             @map("order_id") // nullable for non-order notifications
+  userId         String              @map("user_id")
+  channel        NotificationChannel
+  eventType      String              @map("event_type")
+  status         NotificationStatus  @default(PENDING)
+  retryCount     Int                 @default(0) @map("retry_count")
+  lastAttemptedAt DateTime?          @map("last_attempted_at")
+  createdAt      DateTime            @default(now()) @map("created_at")
+
+  order Order? @relation(fields: [orderId], references: [id])
+  user  User   @relation(fields: [userId], references: [id])
+
+  @@index([status]) // retry queue
+  @@index([orderId, eventType, channel]) // duplicate check
+  @@map("notifications")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Audit Log (append-only — immutable)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  actorId     String   @map("actor_id")
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  beforeState Json?    @map("before_state")
+  afterState  Json?    @map("after_state")
+  createdAt   DateTime @default(now()) @map("created_at")
+  // No updatedAt — this table is append-only and immutable
+
+  actor User @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@map("audit_logs")
+}
