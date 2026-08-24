@@ -34,6 +34,7 @@ import { sendSuccess } from '@/shared/utils/response.util';
 import { userRoutes } from '@/modules/users/user.routes';
 import { zoneRoutes } from '@/modules/zones/zone.routes';
 import { rateCardRoutes } from '@/modules/rate-cards/rate-card.routes';
+import { adminAgentRoutes, deliveryAgentRoutes } from '@/modules/agents/agent.routes';
 
 export function createApp(): express.Application {
   const app = express();
@@ -109,6 +110,8 @@ export function createApp(): express.Application {
   app.use(`${env.API_PREFIX}/users`, userRoutes);
   app.use(`${env.API_PREFIX}/zones`, zoneRoutes);
   app.use(`${env.API_PREFIX}/rate-cards`, rateCardRoutes);
+  app.use(`${env.API_PREFIX}/admin/agents`, adminAgentRoutes);
+  app.use(`${env.API_PREFIX}/agent`, deliveryAgentRoutes);
 
   // ── Swagger UI ────────────────────────────────────────────────────────────
   app.use(
